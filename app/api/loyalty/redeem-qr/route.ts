@@ -7,11 +7,10 @@ const UUID_REGEX =
 
 type CardRow = {
   id: string;
-  customer_id?: string | null;
-  qr_token?: string | null;
-  stamps_count?: number | null;
-  stamps_goal?: number | null;
-  free_cuts_redeemed?: number | null;
+  customer_id: string | null;
+  stamps_count: number | null;
+  stamps_goal: number | null;
+  rewards_redeemed: number | null;
 };
 
 export async function POST(req: NextRequest) {
@@ -34,31 +33,22 @@ export async function POST(req: NextRequest) {
     if (signedPayload?.cardId) {
       const { data } = await supabaseAdmin
         .from("loyalty_cards")
-        .select("id, customer_id, qr_token, stamps_count, stamps_goal, free_cuts_redeemed")
-        .or(`id.eq.${signedPayload.cardId},qr_token.eq.${signedPayload.cardId}`)
+        .select("id, customer_id, stamps_count, stamps_goal, rewards_redeemed")
+        .eq("id", signedPayload.cardId)
         .maybeSingle();
       card = (data as CardRow | null) ?? null;
     } else if (UUID_REGEX.test(rawToken)) {
-      const { data: byQr } = await supabaseAdmin
+      const { data: byId } = await supabaseAdmin
         .from("loyalty_cards")
-        .select("id, customer_id, qr_token, stamps_count, stamps_goal, free_cuts_redeemed")
-        .eq("qr_token", rawToken)
+        .select("id, customer_id, stamps_count, stamps_goal, rewards_redeemed")
+        .eq("id", rawToken)
         .maybeSingle();
-      card = (byQr as CardRow | null) ?? null;
-
-      if (!card) {
-        const { data: byId } = await supabaseAdmin
-          .from("loyalty_cards")
-          .select("id, customer_id, qr_token, stamps_count, stamps_goal, free_cuts_redeemed")
-          .eq("id", rawToken)
-          .maybeSingle();
-        card = (byId as CardRow | null) ?? null;
-      }
+      card = (byId as CardRow | null) ?? null;
 
       if (!card) {
         const { data: byCustomer } = await supabaseAdmin
           .from("loyalty_cards")
-          .select("id, customer_id, qr_token, stamps_count, stamps_goal, free_cuts_redeemed")
+          .select("id, customer_id, stamps_count, stamps_goal, rewards_redeemed")
           .eq("customer_id", rawToken)
           .maybeSingle();
         card = (byCustomer as CardRow | null) ?? null;
@@ -72,17 +62,18 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const goal = Number(card.stamps_goal ?? 8) > 0 ? Number(card.stamps_goal ?? 8) : 8;
+    const goal =
+      Number(card.stamps_goal ?? 8) > 0 ? Number(card.stamps_goal ?? 8) : 8;
     const currentStamps = Number(card.stamps_count ?? 0);
-    const currentFreeCuts = Number(card.free_cuts_redeemed ?? 0);
+    const currentRewards = Number(card.rewards_redeemed ?? 0);
 
     let nextStamps = currentStamps + 1;
-    let nextFreeCuts = currentFreeCuts;
+    let nextRewards = currentRewards;
     let redeemedFreeCut = false;
 
     if (nextStamps >= goal) {
       nextStamps = 0;
-      nextFreeCuts = currentFreeCuts + 1;
+      nextRewards = currentRewards + 1;
       redeemedFreeCut = true;
     }
 
@@ -90,7 +81,8 @@ export async function POST(req: NextRequest) {
       .from("loyalty_cards")
       .update({
         stamps_count: nextStamps,
-        free_cuts_redeemed: nextFreeCuts,
+        rewards_redeemed: nextRewards,
+        updated_at: new Date().toISOString(),
       })
       .eq("id", card.id);
 
@@ -107,9 +99,9 @@ export async function POST(req: NextRequest) {
       service,
       stamps_count: nextStamps,
       stamps_goal: goal,
-      free_cuts_redeemed: nextFreeCuts,
+      rewards_redeemed: nextRewards,
       message: redeemedFreeCut
-        ? `¡Meta alcanzada! Corte gratis sumado (${nextFreeCuts} canjeados).`
+        ? `¡Meta alcanzada! Corte gratis sumado (${nextRewards} canjeados).`
         : `+1 sello sumado (${nextStamps}/${goal}) — ${service}.`,
     });
   } catch (err) {
