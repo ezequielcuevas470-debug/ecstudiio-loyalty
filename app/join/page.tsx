@@ -111,21 +111,31 @@ export default function JoinPage() {
 
     fetch(`/api/me?token=${encodeURIComponent(savedToken)}`)
       .then(async (res) => {
-        if (res.status === 404 || res.status === 400) return { invalid: true };
+        if (res.status === 404 || res.status === 400) {
+          return { invalid: true as const };
+        }
         if (!res.ok) return null;
-        return (await res.json()) as JoinResponse;
+        const json = (await res.json()) as JoinResponse;
+        return { invalid: false as const, data: json };
       })
-      .then((data) => {
-        if (!active || !data) return;
-        if ("invalid" in data && data.invalid) {
+      .then((result) => {
+        if (!active || !result) return;
+        if (result.invalid) {
           clearSavedToken();
           return;
         }
-        const restored = buildCardState(data);
+        const restored = buildCardState(result.data);
         if (restored) {
           setCard(restored);
         }
       })
+      .catch(() => {
+        // Si falla la red, no borramos el token para reintentar luego.
+      })
+      .finally(() => {
+        if (active) setRestoring(false);
+      });
+      
       .catch(() => {
         // Si falla la red, no borramos el token para reintentar luego.
       })
