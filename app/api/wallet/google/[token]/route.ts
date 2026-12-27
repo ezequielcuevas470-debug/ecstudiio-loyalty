@@ -68,6 +68,7 @@ export async function GET(
               issuerName: "EC Studio Barbershop",
               programName: "Tarjeta de Fidelidad",
               hexBackgroundColor: "#0a0a0a",
+              reviewStatus: "UNDER_REVIEW",
             },
           ],
           loyaltyObjects: [
