@@ -3,235 +3,169 @@
 import { useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
 
-const SCAN_COOLDOWN_MS = 2000;
-
 export default function StaffScanPage() {
   const [token, setToken] = useState("");
-  const [segment, setSegment] = useState<"adult" | "kid">("adult");
+  const [service, setService] = useState("Corte Adulto (RD$500)");
+  const [scanning, setScanning] = useState(false);
+  const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
-  const [cameraOn, setCameraOn] = useState(false);
-  const [cooldownLeft, setCooldownLeft] = useState(0);
-  const [result, setResult] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
   const scannerRef = useRef<Html5Qrcode | null>(null);
-  const lastScannedRef = useRef<{ value: string; timestamp: number }>({
-    value: "",
-    timestamp: 0,
-  });
-  const busyRef = useRef(false);
+
+  const stopScanner = async () => {
+    if (scannerRef.current && scannerRef.current.isScanning) {
+      await scannerRef.current.stop();
+      scannerRef.current.clear();
+    }
+    setScanning(false);
+  };
+
+  const startScanner = async () => {
+    setStatus(null);
+    setScanning(true);
+
+    setTimeout(async () => {
+      try {
+        const html5QrCode = new Html5Qrcode("qr-reader");
+        scannerRef.current = html5QrCode;
+
+        await html5QrCode.start(
+          { facingMode: "environment" },
+          { fps: 10, qrbox: { width: 220, height: 220 } },
+          async (decodedText) => {
+            setToken(decodedText);
+            await stopScanner();
+            setStatus({ type: "ok", text: "QR leído. Presiona +1 Sello para confirmar." });
+          },
+          () => {}
+        );
+      } catch (err) {
+        setScanning(false);
+        setStatus({
+          type: "error",
+          text: err instanceof Error ? err.message : "No se pudo abrir la cámara.",
+        });
+      }
+    }, 100);
+  };
 
   useEffect(() => {
-    if (cooldownLeft <= 0) return;
-    const timer = setInterval(() => {
-      setCooldownLeft((prev) => (prev > 0.1 ? Number((prev - 0.1).toFixed(1)) : 0));
-    }, 100);
-    return () => clearInterval(timer);
-  }, [cooldownLeft]);
+    return () => {
+      stopScanner();
+    };
+  }, []);
 
-  async function redeemToken(rawToken: string) {
-    const clean = rawToken.trim();
-    if (!clean || busyRef.current) return;
-
-    if (clean.startsWith("data:image/")) {
-      setError("Se leyó una imagen base64 en vez del token del QR.");
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token.trim()) {
+      setStatus({ type: "error", text: "Escanea o pega un token QR primero." });
       return;
     }
 
-    busyRef.current = true;
     setLoading(true);
-    setError(null);
-    setResult(null);
+    setStatus(null);
 
     try {
       const res = await fetch("/api/loyalty/redeem-qr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: clean, segment }),
+        body: JSON.stringify({ token: token.trim(), service }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || "No se pudo sumar sello");
 
-      setResult(
-        data.rewardUnlocked
-          ? "¡8/8 completado! Corte gratis desbloqueado y tarjeta reiniciada."
-          : `Sello sumado. Progreso actual: ${data.card.stamps_count}/${data.card.stamps_goal}`
-      );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || "No se pudo sumar el sello.");
+      }
+
+      setStatus({
+        type: "ok",
+        text: data.message || "Sello sumado correctamente.",
+      });
       setToken("");
-      lastScannedRef.current = { value: clean, timestamp: Date.now() };
-      setCooldownLeft(SCAN_COOLDOWN_MS / 1000);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Error al validar");
+      setStatus({
+        type: "error",
+        text: err instanceof Error ? err.message : "Error de conexión.",
+      });
     } finally {
-      busyRef.current = false;
       setLoading(false);
     }
-  }
-
-  async function startCamera() {
-    setError(null);
-    if (cameraOn) return;
-    try {
-      const qr = new Html5Qrcode("ec-qr-reader");
-      scannerRef.current = qr;
-      await qr.start(
-        { facingMode: "environment" },
-        { fps: 10, qrbox: { width: 230, height: 230 } },
-        (decodedText) => {
-          const clean = decodedText.trim();
-          if (!clean || clean.startsWith("data:image/")) return;
-          if (!clean.includes(".")) return;
-
-          const now = Date.now();
-          const isSameInCooldown =
-            clean === lastScannedRef.current.value &&
-            now - lastScannedRef.current.timestamp < SCAN_COOLDOWN_MS;
-          if (isSameInCooldown) return;
-
-          lastScannedRef.current = { value: clean, timestamp: now };
-          setToken(clean);
-          void redeemToken(clean);
-        },
-        () => {}
-      );
-      setCameraOn(true);
-    } catch (err) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : "No se pudo abrir la cámara. Usa HTTPS o pega el token manualmente."
-      );
-    }
-  }
-
-  async function stopCamera() {
-    const qr = scannerRef.current;
-    scannerRef.current = null;
-    lastScannedRef.current = { value: "", timestamp: 0 };
-    setCooldownLeft(0);
-    setCameraOn(false);
-    if (qr) {
-      try {
-        await qr.stop();
-        await qr.clear();
-      } catch {
-        // Ignorar si ya estaba detenido
-      }
-    }
-  }
-
-  useEffect(() => {
-    return () => {
-      void stopCamera();
-    };
-  }, []);
-
-  async function handleRedeem(e: React.FormEvent) {
-    e.preventDefault();
-    const clean = token.trim();
-    if (!clean) {
-      setError("Pega o escanea un token QR antes de sumar el sello.");
-      return;
-    }
-    await redeemToken(clean);
-  }
-
-  function handleClear() {
-    setToken("");
-    setError(null);
-    setResult(null);
-    lastScannedRef.current = { value: "", timestamp: 0 };
-    setCooldownLeft(0);
-  }
+  };
 
   return (
-    <main className="min-h-screen bg-neutral-950 text-white flex items-center justify-center p-4">
-      <div className="w-full max-w-md space-y-5 rounded-2xl border border-neutral-800 bg-neutral-900 p-6">
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="text-xs uppercase tracking-[0.2em] text-amber-400">
-              EC Studio Barbershop
-            </p>
-            <h1 className="text-xl font-bold">Sumar sello por QR</h1>
-          </div>
-          {cooldownLeft > 0 && (
-            <span className="rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 py-1 text-[11px] font-semibold text-amber-300">
-              Cooldown {cooldownLeft.toFixed(1)}s
-            </span>
+    <main className="min-h-screen bg-[#0a0a0a] text-white flex items-center justify-center p-4">
+      <div className="w-full max-w-md rounded-2xl border border-amber-500/20 bg-[#141414] p-6 shadow-xl">
+        <p className="text-xs font-semibold tracking-widest text-amber-400 uppercase">
+          Panel EC Studio
+        </p>
+        <h1 className="text-2xl font-bold mt-1 mb-5">Sumar sello por QR</h1>
+
+        <div className="mb-4">
+          {!scanning ? (
+            <button
+              type="button"
+              onClick={startScanner}
+              className="w-full rounded-xl border border-amber-500/40 bg-amber-500/10 py-3 font-semibold text-amber-300 hover:bg-amber-500/20 transition"
+            >
+              Abrir cámara para escanear QR
+            </button>
+          ) : (
+            <div className="space-y-3">
+              <div id="qr-reader" className="w-full overflow-hidden rounded-xl border border-zinc-700" />
+              <button
+                type="button"
+                onClick={stopScanner}
+                className="w-full rounded-xl border border-zinc-700 bg-zinc-800 py-2 text-sm text-zinc-200 hover:bg-zinc-700 transition"
+              >
+                Cerrar cámara
+              </button>
+            </div>
           )}
         </div>
 
-        <div className="space-y-2">
-          <div
-            id="ec-qr-reader"
-            className="overflow-hidden rounded-xl border border-neutral-800 bg-neutral-950 min-h-[220px]"
-          />
-          <div className="flex gap-2">
-            {!cameraOn ? (
-              <button
-                type="button"
-                onClick={startCamera}
-                className="flex-1 rounded-lg bg-amber-500 text-neutral-950 font-semibold py-2 text-sm hover:bg-amber-400"
-              >
-                Activar cámara
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={stopCamera}
-                className="flex-1 rounded-lg bg-neutral-800 border border-neutral-700 text-neutral-200 font-semibold py-2 text-sm hover:bg-neutral-700"
-              >
-                Detener cámara
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={handleClear}
-              className="rounded-lg bg-neutral-800 border border-neutral-700 px-3.5 py-2 text-sm font-medium text-neutral-200 hover:bg-neutral-700"
-            >
-              Limpiar
-            </button>
-          </div>
-        </div>
-
-        <form onSubmit={handleRedeem} className="space-y-4">
+        <form onSubmit={handleSubmit} className="space-y-4">
           <div>
-            <label className="block text-sm text-neutral-300 mb-1">
-              Servicio cobrado
-            </label>
+            <label className="block text-sm text-zinc-300 mb-1">Servicio cobrado</label>
             <select
-              value={segment}
-              onChange={(e) => setSegment(e.target.value as "adult" | "kid")}
-              className="w-full rounded-lg bg-neutral-800 border border-neutral-700 px-3 py-2 text-sm"
+              value={service}
+              onChange={(e) => setService(e.target.value)}
+              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white focus:border-amber-400 focus:outline-none"
             >
-              <option value="adult">Corte Adulto (RD$500)</option>
-              <option value="kid">Corte Niño (RD$300)</option>
+              <option>Corte Adulto (RD$500)</option>
+              <option>Corte Niño (RD$300)</option>
             </select>
           </div>
 
           <div>
-            <label className="block text-sm text-neutral-300 mb-1">
-              Token del QR del cliente (respaldo manual)
-            </label>
+            <label className="block text-sm text-zinc-300 mb-1">Token del QR del cliente</label>
             <textarea
               rows={3}
               value={token}
               onChange={(e) => setToken(e.target.value)}
-              placeholder="Pega aquí el código leído del QR..."
-              className="w-full rounded-lg bg-neutral-800 border border-neutral-700 px-3 py-2 text-xs"
+              placeholder="Escanea el QR o pega aquí el código..."
+              className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
             />
           </div>
 
+          {status && (
+            <p
+              className={`text-sm rounded-lg px-3 py-2 ${
+                status.type === "ok"
+                  ? "bg-emerald-500/10 text-emerald-400 border border-emerald-500/30"
+                  : "bg-red-500/10 text-red-400 border border-red-500/30"
+              }`}
+            >
+              {status.text}
+            </p>
+          )}
+
           <button
+            type="submit"
             disabled={loading}
-            className="w-full rounded-lg bg-emerald-500 text-neutral-950 font-semibold py-2.5 hover:bg-emerald-400 disabled:opacity-50"
+            className="w-full rounded-xl bg-emerald-500 py-3 font-bold text-black hover:bg-emerald-400 transition disabled:opacity-50"
           >
-            {loading ? "Validando..." : "+1 Sello"}
+            {loading ? "Sumando..." : "+1 Sello"}
           </button>
         </form>
-
-        {result && <p className="text-sm text-emerald-400">{result}</p>}
-        {error && <p className="text-sm text-red-400">{error}</p>}
       </div>
     </main>
   );
