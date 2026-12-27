@@ -5,7 +5,7 @@ export async function GET(req: NextRequest) {
   const token = (req.nextUrl.searchParams.get("token") || "").trim();
 
   if (!token) {
-    return NextResponse.json({ customer: null }, { status: 400 });
+    return NextResponse.json({ customer: null, card: null }, { status: 400 });
   }
 
   const { data, error } = await supabaseAdmin
@@ -15,8 +15,20 @@ export async function GET(req: NextRequest) {
     .maybeSingle();
 
   if (error || !data) {
-    return NextResponse.json({ customer: null }, { status: 404 });
+    return NextResponse.json({ customer: null, card: null }, { status: 404 });
   }
 
-  return NextResponse.json({ customer: data });
+  return NextResponse.json({
+    customer: {
+      id: data.token,
+      full_name: data.name,
+      phone_e164: data.phone,
+    },
+    card: {
+      qr_token: data.token,
+      stamps_count: Number(data.stamps ?? 0),
+      stamps_goal: 8,
+      free_cuts_redeemed: 0,
+    },
+  });
 }

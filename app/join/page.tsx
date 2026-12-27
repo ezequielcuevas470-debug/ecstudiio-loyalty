@@ -109,18 +109,21 @@ export default function JoinPage() {
 
     let active = true;
 
-    fetch(`/api/loyalty/me?token=${encodeURIComponent(savedToken)}`)
+    fetch(`/api/me?token=${encodeURIComponent(savedToken)}`)
       .then(async (res) => {
+        if (res.status === 404 || res.status === 400) return { invalid: true };
         if (!res.ok) return null;
         return (await res.json()) as JoinResponse;
       })
       .then((data) => {
-        if (!active) return;
-        const restored = data ? buildCardState(data) : null;
+        if (!active || !data) return;
+        if ("invalid" in data && data.invalid) {
+          clearSavedToken();
+          return;
+        }
+        const restored = buildCardState(data);
         if (restored) {
           setCard(restored);
-        } else {
-          clearSavedToken();
         }
       })
       .catch(() => {
@@ -276,90 +279,4 @@ export default function JoinPage() {
             <button
               type="submit"
               disabled={loading}
-              className="w-full rounded-xl bg-amber-500 py-3 font-bold text-black hover:bg-amber-400 transition disabled:opacity-50"
-            >
-              {loading ? "Activando..." : "Activar mi tarjeta"}
-            </button>
-          </form>
-        ) : (
-          <div>
-            <div className="flex items-center justify-between text-sm font-semibold mb-4">
-              <span className="text-white">{card.customerName}</span>
-              <span className="text-amber-400">
-                {card.stamps}/{card.goal} SELLOS
-              </span>
-            </div>
-
-            <div className="grid grid-cols-4 gap-2 mb-5">
-              {Array.from({ length: card.goal }, (_, idx) => {
-                const stampNum = idx + 1;
-                const filled = stampNum <= card.stamps;
-                return (
-                  <div
-                    key={stampNum}
-                    className={`h-12 rounded-full border border-dashed flex items-center justify-center text-sm font-semibold ${
-                      filled
-                        ? "border-amber-400 bg-amber-500/20 text-amber-300"
-                        : "border-zinc-700 bg-zinc-900/60 text-zinc-500"
-                    }`}
-                  >
-                    {stampNum}
-                  </div>
-                );
-              })}
-            </div>
-
-            <div className="rounded-2xl bg-white p-4 flex flex-col items-center text-black">
-              <img
-                src={card.qrImageUrl}
-                alt="QR de tarjeta de fidelidad"
-                className="w-52 h-52 object-contain"
-              />
-              <p className="text-xs text-zinc-700 mt-2">
-                Muestra este QR en caja para sumar sello
-              </p>
-              <button
-                type="button"
-                onClick={handleCopyToken}
-                className="mt-3 rounded-lg bg-[#141414] px-4 py-2 text-xs font-semibold text-amber-400 hover:bg-zinc-800 transition"
-              >
-                {copied ? "¡Token copiado!" : "Copiar token QR"}
-              </button>
-            </div>
-
-            <div className="mt-4 flex flex-col gap-2">
-              <a
-                href={`/api/wallet/google/${encodeURIComponent(
-                  card.qrToken
-                )}?name=${encodeURIComponent(
-                  card.customerName || "Cliente EC Studio"
-                )}&stamps=${encodeURIComponent(String(card.stamps ?? 0))}`}
-                className="w-full rounded-xl bg-white py-2.5 text-center text-sm font-semibold text-black hover:bg-zinc-200 transition"
-              >
-                Añadir a Google Wallet
-              </a>
-              <a
-                href={`/api/wallet/apple/${encodeURIComponent(card.qrToken)}`}
-                className="w-full rounded-xl border border-zinc-700 bg-zinc-900 py-2.5 text-center text-sm font-semibold text-white hover:bg-zinc-800 transition"
-              >
-                Añadir a Apple Wallet
-              </a>
-            </div>
-
-            <p className="text-center text-xs text-zinc-400 mt-4">
-              Cortes gratis canjeados: {card.freeCuts}
-            </p>
-
-            <button
-              type="button"
-              onClick={handleSwitchAccount}
-              className="mt-3 w-full text-center text-xs text-zinc-500 hover:text-zinc-300 transition"
-            >
-              Cambiar de tarjeta o registrar otro número
-            </button>
-          </div>
-        )}
-      </div>
-    </main>
-  );
-}
+              className="w-full rounded-xl bg-amber-500 py-3 font-bold text-black hover:bg-amber-400 transition disabled
