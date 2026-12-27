@@ -1,7 +1,9 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Html5Qrcode } from "html5-qrcode";
+
+const SCANNER_ELEMENT_ID = "qr-reader";
 
 export default function StaffScanPage() {
   const [token, setToken] = useState("");
@@ -9,54 +11,86 @@ export default function StaffScanPage() {
   const [scanning, setScanning] = useState(false);
   const [status, setStatus] = useState<{ type: "ok" | "error"; text: string } | null>(null);
   const [loading, setLoading] = useState(false);
-  const scannerRef = useRef<Html5Qrcode | null>(null);
 
-  const stopScanner = async () => {
-    if (scannerRef.current && scannerRef.current.isScanning) {
-      await scannerRef.current.stop();
-      scannerRef.current.clear();
+  const scannerRef = useRef<Html5Qrcode | null>(null);
+  const startingRef = useRef(false);
+  const mountedRef = useRef(true);
+
+  const stopScanner = useCallback(async () => {
+    const instance = scannerRef.current;
+    scannerRef.current = null;
+
+    if (!instance) {
+      if (mountedRef.current) setScanning(false);
+      return;
     }
-    setScanning(false);
-  };
+
+    try {
+      if (instance.isScanning) {
+        await instance.stop();
+      }
+      await instance.clear();
+    } catch {
+      // Ignora errores si el stream ya se cerró
+    } finally {
+      if (mountedRef.current) setScanning(false);
+    }
+  }, []);
 
   const startScanner = async () => {
+    if (startingRef.current || scannerRef.current) return;
+
+    startingRef.current = true;
     setStatus(null);
     setScanning(true);
 
-    setTimeout(async () => {
-      try {
-        const html5QrCode = new Html5Qrcode("qr-reader");
-        scannerRef.current = html5QrCode;
+    try {
+      await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+      if (!mountedRef.current) return;
 
-        await html5QrCode.start(
-          { facingMode: "environment" },
-          { fps: 10, qrbox: { width: 220, height: 220 } },
-          async (decodedText) => {
-            setToken(decodedText);
-            await stopScanner();
+      const html5QrCode = new Html5Qrcode(SCANNER_ELEMENT_ID);
+      scannerRef.current = html5QrCode;
+
+      await html5QrCode.start(
+        { facingMode: "environment" },
+        { fps: 10, qrbox: { width: 220, height: 220 } },
+        async (decodedText) => {
+          const cleanToken = decodedText.trim();
+          if (!cleanToken) return;
+
+          if (mountedRef.current) {
+            setToken(cleanToken);
             setStatus({ type: "ok", text: "QR leído. Presiona +1 Sello para confirmar." });
-          },
-          () => {}
-        );
-      } catch (err) {
-        setScanning(false);
+          }
+          await stopScanner();
+        },
+        () => {}
+      );
+    } catch (err) {
+      await stopScanner();
+      if (mountedRef.current) {
         setStatus({
           type: "error",
           text: err instanceof Error ? err.message : "No se pudo abrir la cámara.",
         });
       }
-    }, 100);
+    } finally {
+      startingRef.current = false;
+    }
   };
 
   useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      stopScanner();
+      mountedRef.current = false;
+      void stopScanner();
     };
-  }, []);
+  }, [stopScanner]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!token.trim()) {
+    const cleanToken = token.trim();
+    if (!cleanToken) {
       setStatus({ type: "error", text: "Escanea o pega un token QR primero." });
       return;
     }
@@ -68,12 +102,19 @@ export default function StaffScanPage() {
       const res = await fetch("/api/loyalty/redeem-qr", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: token.trim(), service }),
+        body: JSON.stringify({ token: cleanToken, service }),
       });
 
-      const data = await res.json();
+      const rawText = await res.text();
+      let data: { message?: string; error?: string } = {};
+      try {
+        data = rawText ? JSON.parse(rawText) : {};
+      } catch {
+        data = {};
+      }
+
       if (!res.ok) {
-        throw new Error(data.error || "No se pudo sumar el sello.");
+        throw new Error(data.error || `Error ${res.status} al sumar el sello.`);
       }
 
       setStatus({
@@ -110,10 +151,13 @@ export default function StaffScanPage() {
             </button>
           ) : (
             <div className="space-y-3">
-              <div id="qr-reader" className="w-full overflow-hidden rounded-xl border border-zinc-700" />
+              <div
+                id={SCANNER_ELEMENT_ID}
+                className="w-full overflow-hidden rounded-xl border border-zinc-700"
+              />
               <button
                 type="button"
-                onClick={stopScanner}
+                onClick={() => void stopScanner()}
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-800 py-2 text-sm text-zinc-200 hover:bg-zinc-700 transition"
               >
                 Cerrar cámara

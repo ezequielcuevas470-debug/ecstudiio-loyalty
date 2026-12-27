@@ -1,18 +1,19 @@
-"use client";
+﻿"use client";
 
 import { useState } from "react";
 
 type JoinResponse = {
-  token?: string;
-  qrToken?: string;
-  qrCode?: string;
-  qrDataUrl?: string;
-  name?: string;
-  stamps?: number;
-  freeCutsRedeemed?: number;
   customer?: {
-    name?: string;
-    stamps?: number;
+    id?: string;
+    full_name?: string;
+    phone_e164?: string;
+    segment?: "adult" | "kid";
+  };
+  card?: {
+    id?: string;
+    customer_id?: string;
+    stamps_count?: number;
+    stamps_goal?: number;
     free_cuts_redeemed?: number;
     qr_token?: string;
   };
@@ -20,9 +21,9 @@ type JoinResponse = {
 };
 
 export default function JoinPage() {
-  const [name, setName] = useState("");
-  const [phone, setPhone] = useState("+1849");
-  const [service, setService] = useState("Corte Adulto (RD$500)");
+  const [fullName, setFullName] = useState("");
+  const [phoneE164, setPhoneE164] = useState("+1849");
+  const [segment, setSegment] = useState<"adult" | "kid">("adult");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -31,6 +32,7 @@ export default function JoinPage() {
     qrToken: string;
     customerName: string;
     stamps: number;
+    goal: number;
     freeCuts: number;
     qrImageUrl: string;
   } | null>(null);
@@ -39,7 +41,7 @@ export default function JoinPage() {
     e.preventDefault();
     setError(null);
 
-    if (!name.trim() || !phone.trim()) {
+    if (!fullName.trim() || !phoneE164.trim()) {
       setError("Completa tu nombre y número de teléfono.");
       return;
     }
@@ -50,9 +52,9 @@ export default function JoinPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          name: name.trim(),
-          phone: phone.trim(),
-          service,
+          fullName: fullName.trim(),
+          phoneE164: phoneE164.replace(/\s+/g, ""),
+          segment,
         }),
       });
 
@@ -68,39 +70,29 @@ export default function JoinPage() {
         throw new Error(data.error || `Error ${res.status} al activar tu tarjeta.`);
       }
 
-      const token =
-        data.qrToken ||
-        data.token ||
-        data.qrCode ||
-        data.customer?.qr_token ||
-        "";
-
+      const token = data.card?.qr_token || data.card?.id || data.customer?.id || "";
       if (!token) {
-        throw new Error("El servidor no devolvió un token QR válido.");
+        throw new Error("El servidor no devolvió un identificador de tarjeta válido.");
       }
 
-      const customerName = data.name || data.customer?.name || name.trim();
-      const stamps = Number(data.stamps ?? data.customer?.stamps ?? 0);
-      const freeCuts = Number(
-        data.freeCutsRedeemed ?? data.customer?.free_cuts_redeemed ?? 0
-      );
-      const qrImageUrl =
-        data.qrDataUrl ||
-        `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-          token
-        )}`;
+      const customerName = data.customer?.full_name || fullName.trim();
+      const stamps = Number(data.card?.stamps_count ?? 0);
+      const goal = Number(data.card?.stamps_goal ?? 8);
+      const freeCuts = Number(data.card?.free_cuts_redeemed ?? 0);
+      const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+        token
+      )}`;
 
       setCard({
         qrToken: token,
         customerName,
-        stamps: Number.isFinite(stamps) ? Math.max(0, Math.min(8, stamps)) : 0,
+        stamps: Number.isFinite(stamps) ? Math.max(0, Math.min(goal, stamps)) : 0,
+        goal: Number.isFinite(goal) && goal > 0 ? goal : 8,
         freeCuts: Number.isFinite(freeCuts) ? freeCuts : 0,
         qrImageUrl,
       });
     } catch (err) {
-      setError(
-        err instanceof Error ? err.message : "No se pudo conectar con el servidor."
-      );
+      setError(err instanceof Error ? err.message : "No se pudo conectar con el servidor.");
     } finally {
       setLoading(false);
     }
@@ -123,12 +115,8 @@ export default function JoinPage() {
         <p className="text-center text-xs font-semibold tracking-[0.2em] text-amber-400 uppercase">
           EC Studio Barbershop
         </p>
-        <h1 className="text-center text-2xl font-bold mt-1">
-          Tarjeta de Fidelidad
-        </h1>
-        <p className="text-center text-sm text-zinc-400 mt-1 mb-6">
-          8 sellos para corte gratis
-        </p>
+        <h1 className="text-center text-2xl font-bold mt-1">Tarjeta de Fidelidad</h1>
+        <p className="text-center text-sm text-zinc-400 mt-1 mb-6">8 sellos para corte gratis</p>
 
         {!card ? (
           <form onSubmit={handleSubmit} className="space-y-4">
@@ -136,9 +124,9 @@ export default function JoinPage() {
               <label className="block text-sm text-zinc-300 mb-1">Nombre</label>
               <input
                 type="text"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="Ej. Ezequiel"
+                value={fullName}
+                onChange={(e) => setFullName(e.target.value)}
+                placeholder="Ej. Julio"
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
               />
             </div>
@@ -149,24 +137,22 @@ export default function JoinPage() {
               </label>
               <input
                 type="tel"
-                value={phone}
-                onChange={(e) => setPhone(e.target.value)}
+                value={phoneE164}
+                onChange={(e) => setPhoneE164(e.target.value)}
                 placeholder="+18492844395"
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white placeholder-zinc-500 focus:border-amber-400 focus:outline-none"
               />
             </div>
 
             <div>
-              <label className="block text-sm text-zinc-300 mb-1">
-                Servicio frecuente
-              </label>
+              <label className="block text-sm text-zinc-300 mb-1">Servicio frecuente</label>
               <select
-                value={service}
-                onChange={(e) => setService(e.target.value)}
+                value={segment}
+                onChange={(e) => setSegment(e.target.value === "kid" ? "kid" : "adult")}
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white focus:border-amber-400 focus:outline-none"
               >
-                <option>Corte Adulto (RD$500)</option>
-                <option>Corte Niño (RD$300)</option>
+                <option value="adult">Corte Adulto (RD$500)</option>
+                <option value="kid">Corte Niño (RD$300)</option>
               </select>
             </div>
 
@@ -188,11 +174,13 @@ export default function JoinPage() {
           <div>
             <div className="flex items-center justify-between text-sm font-semibold mb-4">
               <span className="text-white">{card.customerName}</span>
-              <span className="text-amber-400">{card.stamps}/8 SELLOS</span>
+              <span className="text-amber-400">
+                {card.stamps}/{card.goal} SELLOS
+              </span>
             </div>
 
             <div className="grid grid-cols-4 gap-2 mb-5">
-              {Array.from({ length: 8 }, (_, idx) => {
+              {Array.from({ length: card.goal }, (_, idx) => {
                 const stampNum = idx + 1;
                 const filled = stampNum <= card.stamps;
                 return (
