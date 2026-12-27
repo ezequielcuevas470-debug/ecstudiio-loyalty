@@ -1,6 +1,8 @@
 ﻿"use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+
+const STORAGE_KEY = "ec_loyalty_token";
 
 type JoinResponse = {
   customer?: {
@@ -20,22 +22,118 @@ type JoinResponse = {
   error?: string;
 };
 
+type CardState = {
+  qrToken: string;
+  customerName: string;
+  stamps: number;
+  goal: number;
+  freeCuts: number;
+  qrImageUrl: string;
+};
+
+function readSavedToken(): string {
+  if (typeof window === "undefined") return "";
+  const fromStorage = window.localStorage.getItem(STORAGE_KEY)?.trim();
+  if (fromStorage) return fromStorage;
+
+  const cookieMatch = document.cookie
+    .split("; ")
+    .find((row) => row.startsWith(`${STORAGE_KEY}=`));
+  if (!cookieMatch) return "";
+
+  try {
+    return decodeURIComponent(cookieMatch.split("=")[1] || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function persistToken(token: string) {
+  if (typeof window === "undefined") return;
+  window.localStorage.setItem(STORAGE_KEY, token);
+  document.cookie = `${STORAGE_KEY}=${encodeURIComponent(
+    token
+  )}; path=/; max-age=31536000; SameSite=Lax`;
+}
+
+function clearSavedToken() {
+  if (typeof window === "undefined") return;
+  window.localStorage.removeItem(STORAGE_KEY);
+  document.cookie = `${STORAGE_KEY}=; path=/; max-age=0; SameSite=Lax`;
+}
+
+function buildCardState(data: JoinResponse, fallbackName = ""): CardState | null {
+  const token =
+    data.card?.qr_token || data.card?.id || data.customer?.id || "";
+  if (!token) return null;
+
+  const customerName =
+    data.customer?.full_name || fallbackName.trim() || "Cliente EC Studio";
+  const goalRaw = Number(data.card?.stamps_goal ?? 8);
+  const goal = Number.isFinite(goalRaw) && goalRaw > 0 ? goalRaw : 8;
+  const stampsRaw = Number(data.card?.stamps_count ?? 0);
+  const stamps = Number.isFinite(stampsRaw)
+    ? Math.max(0, Math.min(goal, stampsRaw))
+    : 0;
+  const freeCutsRaw = Number(data.card?.free_cuts_redeemed ?? 0);
+  const freeCuts = Number.isFinite(freeCutsRaw) ? freeCutsRaw : 0;
+
+  return {
+    qrToken: token,
+    customerName,
+    stamps,
+    goal,
+    freeCuts,
+    qrImageUrl: `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
+      token
+    )}`,
+  };
+}
+
 export default function JoinPage() {
   const [fullName, setFullName] = useState("");
   const [phoneE164, setPhoneE164] = useState("+1849");
   const [segment, setSegment] = useState<"adult" | "kid">("adult");
   const [loading, setLoading] = useState(false);
+  const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [card, setCard] = useState<CardState | null>(null);
 
-  const [card, setCard] = useState<{
-    qrToken: string;
-    customerName: string;
-    stamps: number;
-    goal: number;
-    freeCuts: number;
-    qrImageUrl: string;
-  } | null>(null);
+  useEffect(() => {
+    const savedToken = readSavedToken();
+    if (!savedToken) {
+      setRestoring(false);
+      return;
+    }
+
+    let active = true;
+
+    fetch(`/api/loyalty/me?token=${encodeURIComponent(savedToken)}`)
+      .then(async (res) => {
+        if (!res.ok) return null;
+        return (await res.json()) as JoinResponse;
+      })
+      .then((data) => {
+        if (!active) return;
+        const restored = data ? buildCardState(data) : null;
+        if (restored) {
+          setCard(restored);
+        } else {
+          clearSavedToken();
+        }
+      })
+      .catch(() => {
+        // Si falla la red, no borramos el token para reintentar luego.
+      })
+      .finally(() => {
+        if (active) setRestoring(false);
+      });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -67,32 +165,26 @@ export default function JoinPage() {
       }
 
       if (!res.ok) {
-        throw new Error(data.error || `Error ${res.status} al activar tu tarjeta.`);
+        throw new Error(
+          data.error || `Error ${res.status} al activar tu tarjeta.`
+        );
       }
 
-      const token = data.card?.qr_token || data.card?.id || data.customer?.id || "";
-      if (!token) {
-        throw new Error("El servidor no devolvió un identificador de tarjeta válido.");
+      const nextCard = buildCardState(data, fullName);
+      if (!nextCard) {
+        throw new Error(
+          "El servidor no devolvió un identificador de tarjeta válido."
+        );
       }
 
-      const customerName = data.customer?.full_name || fullName.trim();
-      const stamps = Number(data.card?.stamps_count ?? 0);
-      const goal = Number(data.card?.stamps_goal ?? 8);
-      const freeCuts = Number(data.card?.free_cuts_redeemed ?? 0);
-      const qrImageUrl = `https://api.qrserver.com/v1/create-qr-code/?size=240x240&data=${encodeURIComponent(
-        token
-      )}`;
-
-      setCard({
-        qrToken: token,
-        customerName,
-        stamps: Number.isFinite(stamps) ? Math.max(0, Math.min(goal, stamps)) : 0,
-        goal: Number.isFinite(goal) && goal > 0 ? goal : 8,
-        freeCuts: Number.isFinite(freeCuts) ? freeCuts : 0,
-        qrImageUrl,
-      });
+      persistToken(nextCard.qrToken);
+      setCard(nextCard);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "No se pudo conectar con el servidor.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "No se pudo conectar con el servidor."
+      );
     } finally {
       setLoading(false);
     }
@@ -109,16 +201,31 @@ export default function JoinPage() {
     }
   };
 
+  const handleSwitchAccount = () => {
+    clearSavedToken();
+    setCard(null);
+    setError(null);
+    setCopied(false);
+  };
+
   return (
     <main className="min-h-screen bg-[#0a0a0a] text-white flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#121212] p-6 shadow-2xl">
         <p className="text-center text-xs font-semibold tracking-[0.2em] text-amber-400 uppercase">
           EC Studio Barbershop
         </p>
-        <h1 className="text-center text-2xl font-bold mt-1">Tarjeta de Fidelidad</h1>
-        <p className="text-center text-sm text-zinc-400 mt-1 mb-6">8 sellos para corte gratis</p>
+        <h1 className="text-center text-2xl font-bold mt-1">
+          Tarjeta de Fidelidad
+        </h1>
+        <p className="text-center text-sm text-zinc-400 mt-1 mb-6">
+          8 sellos para corte gratis
+        </p>
 
-        {!card ? (
+        {restoring ? (
+          <div className="py-10 text-center text-sm text-zinc-400">
+            Recuperando tu tarjeta...
+          </div>
+        ) : !card ? (
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
               <label className="block text-sm text-zinc-300 mb-1">Nombre</label>
@@ -145,10 +252,14 @@ export default function JoinPage() {
             </div>
 
             <div>
-              <label className="block text-sm text-zinc-300 mb-1">Servicio frecuente</label>
+              <label className="block text-sm text-zinc-300 mb-1">
+                Servicio frecuente
+              </label>
               <select
                 value={segment}
-                onChange={(e) => setSegment(e.target.value === "kid" ? "kid" : "adult")}
+                onChange={(e) =>
+                  setSegment(e.target.value === "kid" ? "kid" : "adult")
+                }
                 className="w-full rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-white focus:border-amber-400 focus:outline-none"
               >
                 <option value="adult">Corte Adulto (RD$500)</option>
@@ -238,6 +349,14 @@ export default function JoinPage() {
             <p className="text-center text-xs text-zinc-400 mt-4">
               Cortes gratis canjeados: {card.freeCuts}
             </p>
+
+            <button
+              type="button"
+              onClick={handleSwitchAccount}
+              className="mt-3 w-full text-center text-xs text-zinc-500 hover:text-zinc-300 transition"
+            >
+              Cambiar de tarjeta o registrar otro número
+            </button>
           </div>
         )}
       </div>
