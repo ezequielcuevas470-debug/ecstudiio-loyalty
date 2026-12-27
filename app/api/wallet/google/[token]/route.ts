@@ -9,6 +9,13 @@ function base64UrlEncode(input: string | Buffer): string {
     .replace(/\//g, "_");
 }
 
+function normalizePrivateKey(rawKey: string): string {
+  return rawKey
+    .trim()
+    .replace(/^"+|"+$/g, "")
+    .replace(/\\n/g, "\n");
+}
+
 export async function GET(
   req: NextRequest,
   context: { params: Promise<{ token: string }> }
@@ -21,9 +28,11 @@ export async function GET(
       return NextResponse.json({ error: "Token QR inválido." }, { status: 400 });
     }
 
-    const issuerId = process.env.GOOGLE_WALLET_ISSUER_ID;
-    const classSuffix = process.env.GOOGLE_WALLET_CLASS_ID || "ecstudiio_loyalty_class";
-    const clientEmail = process.env.GOOGLE_WALLET_CLIENT_EMAIL;
+    const issuerId = process.env.GOOGLE_WALLET_ISSUER_ID?.trim();
+    const classSuffix = (
+      process.env.GOOGLE_WALLET_CLASS_ID || "ecstudiio_loyalty_class"
+    ).trim();
+    const clientEmail = process.env.GOOGLE_WALLET_CLIENT_EMAIL?.trim();
     const rawPrivateKey = process.env.GOOGLE_WALLET_PRIVATE_KEY;
 
     if (!issuerId || !clientEmail || !rawPrivateKey) {
@@ -33,9 +42,11 @@ export async function GET(
       );
     }
 
-    const name = req.nextUrl.searchParams.get("name") || "Cliente EC Studio";
+    const name = (req.nextUrl.searchParams.get("name") || "Cliente EC Studio").trim();
     const stamps = Number(req.nextUrl.searchParams.get("stamps") || "0");
-    const safeStamps = Number.isFinite(stamps) ? Math.max(0, Math.min(8, stamps)) : 0;
+    const safeStamps = Number.isFinite(stamps)
+      ? Math.max(0, Math.min(8, Math.floor(stamps)))
+      : 0;
 
     const classId = `${issuerId}.${classSuffix}`;
     const objectSuffix = cleanToken.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
@@ -56,7 +67,6 @@ export async function GET(
               id: classId,
               issuerName: "EC Studio Barbershop",
               programName: "Tarjeta de Fidelidad",
-              reviewStatus: "UNDER_REVIEW",
               hexBackgroundColor: "#0a0a0a",
             },
           ],
@@ -70,15 +80,20 @@ export async function GET(
               loyaltyPoints: {
                 label: "Sellos",
                 balance: {
-                  string: `${safeStamps}/8`,
+                  int: safeStamps,
                 },
               },
               barcode: {
                 type: "QR_CODE",
                 value: cleanToken,
-                alternateText: "Muestra este QR en caja",
+                alternateText: `Sellos: ${safeStamps}/8 — Muestra este QR en caja`,
               },
               textModulesData: [
+                {
+                  header: "Progreso",
+                  body: `${safeStamps}/8 sellos acumulados`,
+                  id: "progress_info",
+                },
                 {
                   header: "Premio",
                   body: "8 sellos = 1 corte gratis",
@@ -97,7 +112,7 @@ export async function GET(
     );
 
     const signingInput = `${header}.${payload}`;
-    const privateKeyPem = rawPrivateKey.replace(/\\n/g, "\n");
+    const privateKeyPem = normalizePrivateKey(rawPrivateKey);
     const signer = createSign("RSA-SHA256");
     signer.update(signingInput);
     signer.end();
