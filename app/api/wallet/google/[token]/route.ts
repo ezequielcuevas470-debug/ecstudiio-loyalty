@@ -49,8 +49,10 @@ export async function GET(
       : 0;
 
     const classId = `${issuerId}.${classSuffix}`;
-    const objectSuffix = cleanToken.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
-    const objectId = `${issuerId}.${objectSuffix}`;
+    const objectSuffix = cleanToken
+      .replace(/[^a-zA-Z0-9._-]/g, "_")
+      .slice(0, 56);
+    const objectId = `${issuerId}.${objectSuffix}_v2`;
 
     const now = Math.floor(Date.now() / 1000);
     const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
@@ -66,7 +68,20 @@ export async function GET(
             {
               id: classId,
               issuerName: "EC Studio Barbershop",
+              localizedIssuerName: {
+                defaultValue: {
+                  language: "es-419",
+                  value: "EC Studio Barbershop",
+                },
+              },
               programName: "Tarjeta de Fidelidad",
+              localizedProgramName: {
+                defaultValue: {
+                  language: "es-419",
+                  value: "Tarjeta de Fidelidad",
+                },
+              },
+              countryCode: "DO",
               hexBackgroundColor: "#0a0a0a",
               reviewStatus: "UNDER_REVIEW",
             },
