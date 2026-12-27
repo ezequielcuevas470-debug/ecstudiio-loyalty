@@ -1,7 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { SignJWT, importPKCS8 } from "jose";
+import { createSign } from "node:crypto";
 
 export const runtime = "nodejs";
+
+function base64UrlEncode(input: string | Buffer): string {
+  return Buffer.from(input)
+    .toString("base64")
+    .replace(/=/g, "")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_");
+}
 
 export async function GET(
   req: NextRequest,
@@ -27,7 +35,6 @@ export async function GET(
       );
     }
 
-    // Opcional: si ya quieres pasar ?name=Ezequiel&stamps=1 en la URL del botón
     const name = req.nextUrl.searchParams.get("name") || "Cliente EC Studio";
     const stamps = Number(req.nextUrl.searchParams.get("stamps") || "0");
     const safeStamps = Number.isFinite(stamps) ? Math.max(0, Math.min(8, stamps)) : 0;
@@ -36,63 +43,68 @@ export async function GET(
     const objectSuffix = cleanToken.replace(/[^a-zA-Z0-9._-]/g, "_").slice(0, 64);
     const objectId = `${issuerId}.${objectSuffix}`;
 
-    const loyaltyClass = {
-      id: classId,
-      issuerName: "EC Studio Barbershop",
-      programName: "Tarjeta de Fidelidad",
-      reviewStatus: "UNDER_REVIEW",
-      hexBackgroundColor: "#0a0a0a",
-    };
+    const now = Math.floor(Date.now() / 1000);
+    const header = base64UrlEncode(JSON.stringify({ alg: "RS256", typ: "JWT" }));
+    const payload = base64UrlEncode(
+      JSON.stringify({
+        iss: clientEmail,
+        aud: "google",
+        typ: "savetowallet",
+        iat: now,
+        origins: [req.nextUrl.origin],
+        payload: {
+          loyaltyClasses: [
+            {
+              id: classId,
+              issuerName: "EC Studio Barbershop",
+              programName: "Tarjeta de Fidelidad",
+              reviewStatus: "UNDER_REVIEW",
+              hexBackgroundColor: "#0a0a0a",
+            },
+          ],
+          loyaltyObjects: [
+            {
+              id: objectId,
+              classId,
+              state: "ACTIVE",
+              accountId: objectSuffix,
+              accountName: name,
+              loyaltyPoints: {
+                label: "Sellos",
+                balance: {
+                  string: `${safeStamps}/8`,
+                },
+              },
+              barcode: {
+                type: "QR_CODE",
+                value: cleanToken,
+                alternateText: "Muestra este QR en caja",
+              },
+              textModulesData: [
+                {
+                  header: "Premio",
+                  body: "8 sellos = 1 corte gratis",
+                  id: "reward_info",
+                },
+                {
+                  header: "Servicios",
+                  body: "Adulto RD$500 | Niño RD$300",
+                  id: "pricing_info",
+                },
+              ],
+            },
+          ],
+        },
+      })
+    );
 
-    const loyaltyObject = {
-      id: objectId,
-      classId,
-      state: "ACTIVE",
-      accountId: objectSuffix,
-      accountName: name,
-      loyaltyPoints: {
-        label: "Sellos",
-        balance: {
-          string: `${safeStamps}/8`,
-        },
-      },
-      barcode: {
-        type: "QR_CODE",
-        value: cleanToken,
-        alternateText: "Muestra este QR en caja",
-      },
-      textModulesData: [
-        {
-          header: "Premio",
-          body: "8 sellos = 1 corte gratis",
-          id: "reward_info",
-        },
-        {
-          header: "Servicios",
-          body: "Adulto RD$500 | Niño RD$300",
-          id: "pricing_info",
-        },
-      ],
-    };
-
+    const signingInput = `${header}.${payload}`;
     const privateKeyPem = rawPrivateKey.replace(/\\n/g, "\n");
-    const privateKey = await importPKCS8(privateKeyPem, "RS256");
-
-    const claims = {
-      iss: clientEmail,
-      aud: "google",
-      typ: "savetowallet",
-      origins: [req.nextUrl.origin],
-      payload: {
-        loyaltyClasses: [loyaltyClass],
-        loyaltyObjects: [loyaltyObject],
-      },
-    };
-
-    const jwt = await new SignJWT(claims)
-      .setProtectedHeader({ alg: "RS256", typ: "JWT" })
-      .setIssuedAt()
-      .sign(privateKey);
+    const signer = createSign("RSA-SHA256");
+    signer.update(signingInput);
+    signer.end();
+    const signature = base64UrlEncode(signer.sign(privateKeyPem));
+    const jwt = `${signingInput}.${signature}`;
 
     return NextResponse.redirect(`https://pay.google.com/gp/v/save/${jwt}`, 302);
   } catch (err) {
