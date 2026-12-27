@@ -1,7 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
 
-export const runtime = "nodejs";
-
 export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ token: string }> }
@@ -26,8 +24,6 @@ export async function GET(
     );
   }
 
-  // Cuando subas tus certificados WWDR + Pass Type ID, reemplaza este retorno
-  // por la firma real del paquete .pkpass con passkit-generator.
   return NextResponse.json(
     {
       status: "pending_certificates",

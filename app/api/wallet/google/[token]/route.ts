@@ -1,8 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createSign } from "node:crypto";
 
-export const runtime = "nodejs";
-
 function base64UrlEncode(input: string | Buffer): string {
   return Buffer.from(input)
     .toString("base64")
