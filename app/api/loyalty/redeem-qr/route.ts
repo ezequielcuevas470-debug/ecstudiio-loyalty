@@ -1,93 +1,122 @@
-import { NextRequest, NextResponse } from "next/server";
+﻿import { NextRequest, NextResponse } from "next/server";
 import { verifyQrToken } from "@/lib/loyalty-qr";
 import { getSupabaseAdmin } from "@/lib/supabase-admin";
 
+const UUID_REGEX =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+type CardRow = {
+  id: string;
+  customer_id?: string | null;
+  qr_token?: string | null;
+  stamps_count?: number | null;
+  stamps_goal?: number | null;
+  free_cuts_redeemed?: number | null;
+};
+
 export async function POST(req: NextRequest) {
-  const body = (await req.json()) as {
-    token?: string;
-    segment?: "adult" | "kid";
-  };
+  try {
+    const body = (await req.json()) as { token?: string; service?: string };
+    const rawToken = (body?.token || "").trim();
+    const service = (body?.service || "Corte Adulto (RD$500)").trim();
 
-  if (!body.token) {
-    return NextResponse.json({ error: "Token requerido" }, { status: 400 });
-  }
+    if (!rawToken) {
+      return NextResponse.json(
+        { error: "Falta el token del QR." },
+        { status: 400 }
+      );
+    }
 
-  const payload = verifyQrToken(body.token);
-  if (!payload) {
+    const supabaseAdmin = getSupabaseAdmin();
+    const signedPayload = verifyQrToken(rawToken);
+    let card: CardRow | null = null;
+
+    if (signedPayload?.cardId) {
+      const { data } = await supabaseAdmin
+        .from("loyalty_cards")
+        .select("id, customer_id, qr_token, stamps_count, stamps_goal, free_cuts_redeemed")
+        .or(`id.eq.${signedPayload.cardId},qr_token.eq.${signedPayload.cardId}`)
+        .maybeSingle();
+      card = (data as CardRow | null) ?? null;
+    } else if (UUID_REGEX.test(rawToken)) {
+      const { data: byQr } = await supabaseAdmin
+        .from("loyalty_cards")
+        .select("id, customer_id, qr_token, stamps_count, stamps_goal, free_cuts_redeemed")
+        .eq("qr_token", rawToken)
+        .maybeSingle();
+      card = (byQr as CardRow | null) ?? null;
+
+      if (!card) {
+        const { data: byId } = await supabaseAdmin
+          .from("loyalty_cards")
+          .select("id, customer_id, qr_token, stamps_count, stamps_goal, free_cuts_redeemed")
+          .eq("id", rawToken)
+          .maybeSingle();
+        card = (byId as CardRow | null) ?? null;
+      }
+
+      if (!card) {
+        const { data: byCustomer } = await supabaseAdmin
+          .from("loyalty_cards")
+          .select("id, customer_id, qr_token, stamps_count, stamps_goal, free_cuts_redeemed")
+          .eq("customer_id", rawToken)
+          .maybeSingle();
+        card = (byCustomer as CardRow | null) ?? null;
+      }
+    }
+
+    if (!card) {
+      return NextResponse.json(
+        { error: "QR inválido o vencido" },
+        { status: 404 }
+      );
+    }
+
+    const goal = Number(card.stamps_goal ?? 8) > 0 ? Number(card.stamps_goal ?? 8) : 8;
+    const currentStamps = Number(card.stamps_count ?? 0);
+    const currentFreeCuts = Number(card.free_cuts_redeemed ?? 0);
+
+    let nextStamps = currentStamps + 1;
+    let nextFreeCuts = currentFreeCuts;
+    let redeemedFreeCut = false;
+
+    if (nextStamps >= goal) {
+      nextStamps = 0;
+      nextFreeCuts = currentFreeCuts + 1;
+      redeemedFreeCut = true;
+    }
+
+    const { error: updateError } = await supabaseAdmin
+      .from("loyalty_cards")
+      .update({
+        stamps_count: nextStamps,
+        free_cuts_redeemed: nextFreeCuts,
+      })
+      .eq("id", card.id);
+
+    if (updateError) {
+      console.error("Error updating loyalty_cards:", updateError);
+      return NextResponse.json(
+        { error: "No se pudo actualizar el sello en la base de datos." },
+        { status: 500 }
+      );
+    }
+
+    return NextResponse.json({
+      ok: true,
+      service,
+      stamps_count: nextStamps,
+      stamps_goal: goal,
+      free_cuts_redeemed: nextFreeCuts,
+      message: redeemedFreeCut
+        ? `¡Meta alcanzada! Corte gratis sumado (${nextFreeCuts} canjeados).`
+        : `+1 sello sumado (${nextStamps}/${goal}) — ${service}.`,
+    });
+  } catch (err) {
+    console.error("Error in /api/loyalty/redeem-qr:", err);
     return NextResponse.json(
-      { error: "QR inválido o vencido" },
-      { status: 400 }
+      { error: "Error interno al procesar el QR." },
+      { status: 500 }
     );
   }
-
-  const supabase = getSupabaseAdmin();
-
-  const { data: card, error: cardErr } = await supabase
-    .from("loyalty_cards")
-    .select("id, customer_id, stamps_count, stamps_goal, rewards_redeemed")
-    .eq("id", payload.cardId)
-    .single();
-
-  if (cardErr || !card) {
-    return NextResponse.json(
-      { error: "Tarjeta no encontrada" },
-      { status: 404 }
-    );
-  }
-
-  const segment = body.segment === "kid" ? "kid" : "adult";
-  const serviceName = segment === "kid" ? "Corte Niño" : "Corte Adulto";
-  const amountDop = segment === "kid" ? 300 : 500;
-
-  const { error: txErr } = await supabase.from("stamp_transactions").insert({
-    card_id: card.id,
-    service_name: serviceName,
-    amount_dop: amountDop,
-    nonce: payload.nonce,
-  });
-
-  if (txErr) {
-    return NextResponse.json(
-      { error: "Este QR ya fue usado" },
-      { status: 409 }
-    );
-  }
-
-  const nextStamps = card.stamps_count + 1;
-  const rewardUnlocked = nextStamps >= card.stamps_goal;
-
-  const { data: updated, error: updErr } = await supabase
-    .from("loyalty_cards")
-    .update({
-      stamps_count: rewardUnlocked ? 0 : nextStamps,
-      rewards_redeemed: rewardUnlocked
-        ? card.rewards_redeemed + 1
-        : card.rewards_redeemed,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", card.id)
-    .select()
-    .single();
-
-  if (updErr) {
-    return NextResponse.json({ error: updErr.message }, { status: 500 });
-  }
-
-  const reminderDate = new Date(
-    Date.now() + 14 * 24 * 60 * 60 * 1000
-  ).toISOString();
-  await supabase.from("whatsapp_reminders").insert({
-    customer_id: card.customer_id,
-    scheduled_for: reminderDate,
-    template_name: rewardUnlocked
-      ? "reward_unlocked_ecstudiio"
-      : "retouch_14d_ecstudiio",
-    status: "pending",
-  });
-
-  return NextResponse.json({
-    ok: true,
-    card: updated,
-    rewardUnlocked,
-  });
 }
