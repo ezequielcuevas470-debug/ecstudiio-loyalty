@@ -98,6 +98,7 @@ export default function JoinPage() {
   const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [logoMissing, setLogoMissing] = useState(false);
   const [card, setCard] = useState<CardState | null>(null);
 
   useEffect(() => {
@@ -217,6 +218,15 @@ export default function JoinPage() {
   return (
     <main className="min-h-screen bg-[#0a0a0a] text-white flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#121212] p-6 shadow-2xl">
+        {!logoMissing && (
+          <img
+            src="/logo-vip.png"
+            alt="EC Studio Barbershop"
+            onError={() => setLogoMissing(true)}
+            className="w-20 h-20 mx-auto mb-3 rounded-full object-contain border border-amber-500/30 bg-black"
+          />
+        )}
+
         <p className="text-center text-xs font-semibold tracking-[0.2em] text-amber-400 uppercase">
           EC Studio Barbershop · Tu estilo, tu firma
         </p>
@@ -296,14 +306,14 @@ export default function JoinPage() {
               </span>
             </div>
 
-            <div className="grid grid-cols-4 gap-2 mb-5">
+            <div className="grid grid-cols-4 gap-2.5 mb-5 justify-items-center">
               {Array.from({ length: card.goal }, (_, idx) => {
                 const stampNum = idx + 1;
                 const filled = stampNum <= card.stamps;
                 return (
                   <div
                     key={stampNum}
-                    className={`h-12 rounded-full border border-dashed flex items-center justify-center text-sm font-semibold ${
+                    className={`w-12 h-12 rounded-full border border-dashed flex items-center justify-center text-sm font-semibold ${
                       filled
                         ? "border-amber-400 bg-amber-500/20 text-amber-300"
                         : "border-zinc-700 bg-zinc-900/60 text-zinc-500"
