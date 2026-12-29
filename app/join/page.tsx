@@ -98,7 +98,7 @@ export default function JoinPage() {
   const [restoring, setRestoring] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
-  const [logoMissing, setLogoMissing] = useState(false);
+  const [showLogo, setShowLogo] = useState(true);
   const [card, setCard] = useState<CardState | null>(null);
 
   useEffect(() => {
@@ -218,12 +218,12 @@ export default function JoinPage() {
   return (
     <main className="min-h-screen bg-[#0a0a0a] text-white flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#121212] p-6 shadow-2xl">
-        {!logoMissing && (
+        {showLogo && (
           <img
             src="/logo-vip.png"
             alt="EC Studio Barbershop"
-            onError={() => setLogoMissing(true)}
-            className="w-20 h-20 mx-auto mb-3 rounded-full object-contain border border-amber-500/30 bg-black"
+            onError={() => setShowLogo(false)}
+            className="w-20 h-20 mx-auto mb-2 rounded-full object-contain border border-amber-500/30 bg-black"
           />
         )}
 
