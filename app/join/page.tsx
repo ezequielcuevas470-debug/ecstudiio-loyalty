@@ -218,10 +218,10 @@ export default function JoinPage() {
     <main className="min-h-screen bg-[#0a0a0a] text-white flex items-center justify-center p-4">
       <div className="w-full max-w-md rounded-2xl border border-amber-500/30 bg-[#121212] p-6 shadow-2xl">
         <p className="text-center text-xs font-semibold tracking-[0.2em] text-amber-400 uppercase">
-          EC Studio Barbershop
+          EC Studio Barbershop · Tu estilo, tu firma
         </p>
         <h1 className="text-center text-2xl font-bold mt-1">
-          Tarjeta de Fidelidad
+          Tarjeta de Fidelidad VIP
         </h1>
         <p className="text-center text-sm text-zinc-400 mt-1 mb-6">
           8 sellos para corte gratis
