@@ -1,0 +1,22 @@
+﻿{
+  "name": "EC Studio Staff Scan",
+  "short_name": "EC Staff",
+  "description": "Panel de caja y escáner QR para EC Studio Barbershop",
+  "start_url": "/staff/scan",
+  "scope": "/staff/",
+  "display": "standalone",
+  "background_color": "#0a0a0a",
+  "theme_color": "#0a0a0a",
+  "icons": [
+    {
+      "src": "/logo-vip.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/logo-vip.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}
